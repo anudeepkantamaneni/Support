@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Order support agent demo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#e8edf3;color:#14263d}
+main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;max-width:920px;margin:auto;padding:16px;height:100dvh}
+section,aside{background:#fff;border-radius:12px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+header{background:#14263d;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+#mode{font-size:12px;color:#ffc857;display:block}
+#log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+.m{white-space:pre-line;padding:9px 13px;border-radius:14px;max-width:85%;background:#eef2f7;align-self:flex-start}
+.me{background:#14263d;color:#fff;align-self:flex-end}
+button{font:inherit;cursor:pointer;border:1px solid #b9c6d6;background:#fff;color:#14263d;border-radius:8px;padding:6px 11px}
+#chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px}
+form{display:flex;gap:8px;padding:12px}input{flex:1;min-width:0;font:inherit;padding:9px;border:1px solid #b9c6d6;border-radius:8px}
+#send{background:#ffc857;border:0;font-weight:600}button:disabled{opacity:.5}
+aside{padding:16px;overflow:auto}pre{white-space:pre-wrap;word-break:break-word;font-size:13px}
+@media(max-width:700px){main{grid-template-columns:1fr;height:auto}section{height:85dvh}}
+</style></head><body><main>
+<section>
+<header><div><b>Demo Store support</b><span id="mode">AI agent demo</span></div><button id="reset">Reset demo</button></header>
+<div id="log" aria-live="polite"></div>
+<div id="chips"></div>
+<form id="form"><input id="box" placeholder="Ask about your order" maxlength="500" aria-label="Message"><button id="send">Send</button></form>
+</section>
+<aside><b>What the agent did</b><pre id="debug">Send a message to see the tool call.</pre></aside>
+</main>
+<script src="agent.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let history = [], run = 0;
+function bubble(text, me) {
+  const d = document.createElement("div");
+  d.className = me ? "m me" : "m"; d.textContent = text;
+  $("log").append(d); $("log").scrollTop = $("log").scrollHeight;
+  return d;
+}
+async function ask(text) {
+  if (text === "Simulate timeout") throw new Error("timeout");
+  let res;
+  try {
+    res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: history }), signal: AbortSignal.timeout(12000) });
+  } catch (e) {
+    if (location.protocol !== "file:") throw e;
+  }
+  if (!res || res.status === 503 || res.status === 404) return { ...Agent.offline(text), mode: "Demo mode (rules only, no AI)" };
+  if (!res.ok) throw new Error(res.status);
+  return { ...(await res.json()), mode: "Live mode (server connected)" };
+}
+async function send(text) {
+  text = text.trim();
+  if (!text || $("send").disabled) return;
+  const mine = run;
+  bubble(text, true); history.push({ role: "user", content: text });
+  $("box").value = ""; $("send").disabled = true;
+  const wait = bubble("Checking…");
+  let out;
+  try { out = await ask(text); }
+  catch (e) { out = { reply: "I couldn't reach the support system. Please try again.", guardrail: "Error fallback" }; }
+  if (mine !== run) return;
+  wait.textContent = out.reply; $("send").disabled = false;
+  history.push({ role: "assistant", content: out.reply });
+  if (out.mode) $("mode").textContent = out.mode;
+  $("debug").textContent = `Tool call: ${out.tool || "none"}\n\nResponse: ${JSON.stringify(out.result ?? null, null, 2)}\n\nGuardrail: ${out.guardrail}`;
+}
+function reset() {
+  run++; history = []; $("log").textContent = ""; $("send").disabled = false;
+  $("debug").textContent = "Send a message to see the tool call.";
+  bubble("Hi! Send me your order number and I'll check where it is.");
+}
+["Where is order #1042?", "Check order #1089", "Order #9999 status", "Where is my package?", "I want a refund for order #1042", "Simulate timeout"].forEach(t => {
+  const b = document.createElement("button");
+  b.textContent = t; b.onclick = () => send(t); $("chips").append(b);
+});
+$("form").onsubmit = e => { e.preventDefault(); send($("box").value); };
+$("reset").onclick = reset; reset();
+</script></body></html>
